@@ -1,7 +1,4 @@
-import axios, { AxiosInstance } from "axios";
-import dotenv from "dotenv";
-
-dotenv.config();
+import { createCrmClient } from "./crm-client.js";
 
 export interface MicrosoftContact {
   id: string;
@@ -15,27 +12,13 @@ export interface MicrosoftContact {
 }
 
 class MicrosoftDynamicsClient {
-  private http: AxiosInstance;
-
-  constructor() {
-    const token = process.env.MS_GRAPH_TOKEN;
-    const baseUrl = process.env.MS_GRAPH_BASE_URL ?? "https://graph.microsoft.com/v1.0";
-
-    if (!token) {
-      console.warn("[Microsoft] MS_GRAPH_TOKEN not set — using mock mode");
-    }
-
-    this.http = axios.create({
-      baseURL: baseUrl,
-      headers: {
-        Authorization: `Bearer ${token ?? "mock"}`,
-        Accept: "application/json",
-        "Content-Type": "application/json",
-      },
-    });
-  }
+  private readonly http = createCrmClient(
+    process.env.MS_GRAPH_BASE_URL ?? "https://graph.microsoft.com/v1.0",
+    process.env.MS_GRAPH_TOKEN,
+  );
 
   async findContactByIdentifier(identifier: string): Promise<MicrosoftContact | null> {
+    if (!this.http) return null;
     try {
       const escapedIdentifier = identifier.replace(/'/g, "''");
       const isEmail = identifier.includes("@");
@@ -52,8 +35,8 @@ class MicrosoftDynamicsClient {
 
       const contacts = response.data?.value as MicrosoftContact[] | undefined;
       return contacts?.[0] ?? null;
-    } catch (err) {
-      console.error("[Microsoft] Error searching contact:", err);
+    } catch {
+      console.error("[Microsoft] Error searching contact");
       return null;
     }
   }

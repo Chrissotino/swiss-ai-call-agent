@@ -1,7 +1,4 @@
-import axios, { AxiosInstance } from "axios";
-import dotenv from "dotenv";
-
-dotenv.config();
+import { createCrmClient } from "./crm-client.js";
 
 interface HubspotContact {
   id: string;
@@ -17,27 +14,13 @@ interface HubspotContact {
 }
 
 class HubspotClient {
-  private http: AxiosInstance;
-
-  constructor() {
-    const token = process.env.HUBSPOT_ACCESS_TOKEN;
-    const baseUrl = process.env.HUBSPOT_BASE_URL ?? "https://api.hubapi.com";
-
-    if (!token) {
-      console.warn("[HubSpot] HUBSPOT_ACCESS_TOKEN not set — using mock mode");
-    }
-
-    this.http = axios.create({
-      baseURL: baseUrl,
-      headers: {
-        Authorization: `Bearer ${token ?? "mock"}`,
-        Accept: "application/json",
-        "Content-Type": "application/json",
-      },
-    });
-  }
+  private readonly http = createCrmClient(
+    process.env.HUBSPOT_BASE_URL ?? "https://api.hubapi.com",
+    process.env.HUBSPOT_ACCESS_TOKEN,
+  );
 
   async findContactByIdentifier(identifier: string): Promise<HubspotContact | null> {
+    if (!this.http) return null;
     try {
       const propertyName = identifier.includes("@") ? "email" : "phone";
 
@@ -59,8 +42,8 @@ class HubspotClient {
 
       const contacts = response.data?.results as HubspotContact[] | undefined;
       return contacts?.[0] ?? null;
-    } catch (err) {
-      console.error("[HubSpot] Error searching contact:", err);
+    } catch {
+      console.error("[HubSpot] Error searching contact");
       return null;
     }
   }

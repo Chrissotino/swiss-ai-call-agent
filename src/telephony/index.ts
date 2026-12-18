@@ -1,7 +1,6 @@
-import dotenv from "dotenv";
-import { v4 as uuidv4 } from "uuid";
-
-dotenv.config();
+import "dotenv/config";
+import { randomUUID } from "node:crypto";
+import { trustedUrl, webhookOrigin } from "./origin.js";
 
 // ─────────────────────────────────────────────────────────────
 // Types
@@ -51,7 +50,7 @@ function getTwilioClient() {
 
   // Dynamic import to avoid build-time issues
   const twilio = require("twilio");
-  return twilio(accountSid, authToken);
+  return twilio(accountSid, authToken, { timeout: 10_000 });
 }
 
 /**
@@ -61,19 +60,21 @@ function getTwilioClient() {
 export async function initiateOutboundCall(
   request: OutboundCallRequest
 ): Promise<OutboundCallResult> {
-  const client = getTwilioClient();
-
   const from = request.from ?? process.env.TWILIO_PHONE_NUMBER;
   if (!from) {
     throw new Error("TWILIO_PHONE_NUMBER is not set");
   }
 
-  const apiBaseUrl = process.env.API_BASE_URL ?? "http://localhost:3001";
-  const webhookUrl = request.callbackUrl ?? `${apiBaseUrl}/webhooks/twilio/outbound`;
+  const apiBaseUrl = webhookOrigin(process.env.API_BASE_URL);
+  if (!apiBaseUrl) throw new Error("API_BASE_URL must be an HTTPS origin");
+  const webhookUrl = request.callbackUrl === undefined
+    ? `${apiBaseUrl}/webhooks/twilio/outbound`
+    : trustedUrl(request.callbackUrl, apiBaseUrl);
 
-  // Validate Swiss phone number format
   const normalizedTo = normalizeSwissNumber(request.to);
+  if (!/^\+41[1-9]\d{8}$/.test(normalizedTo)) throw new Error("Invalid Swiss destination number");
 
+  const client = getTwilioClient();
   const call = await client.calls.create({
     to: normalizedTo,
     from,
@@ -81,8 +82,6 @@ export async function initiateOutboundCall(
     statusCallback: `${apiBaseUrl}/webhooks/twilio/status`,
     statusCallbackMethod: "POST",
   });
-
-  console.log(`[Telephony] Outbound call initiated: ${call.sid} → ${normalizedTo}`);
 
   return {
     callSid: call.sid,
@@ -117,13 +116,15 @@ export async function getCallStatus(callSid: string): Promise<CallStatus> {
 export async function hangupCall(callSid: string): Promise<void> {
   const client = getTwilioClient();
   await client.calls(callSid).update({ status: "completed" });
-  console.log(`[Telephony] Call hung up: ${callSid}`);
 }
 
 /**
  * Send a DTMF tone to an active call.
  */
 export async function sendDTMF(callSid: string, digits: string): Promise<void> {
+  if (typeof digits !== "string" || !/^[0-9*#ABCDwW]{1,128}$/.test(digits)) {
+    throw new Error("Invalid DTMF digits");
+  }
   const client = getTwilioClient();
   await client.calls(callSid).update({
     twiml: `<Response><Play digits="${digits}"/></Response>`,
@@ -151,12 +152,8 @@ export function normalizeSwissNumber(number: string): string {
     cleaned = "+41" + cleaned.slice(4);
   }
 
-  // Validate that it's a valid Swiss number
-  if (!cleaned.match(/^\+41[0-9]{9}$/)) {
-    console.warn(`[Telephony] Warning: "${number}" may not be a valid Swiss number`);
-  }
-
-  return cleaned;
+  // Swiss international display format sometimes includes an optional (0).
+  return cleaned.replace(/^\+410(?=\d{9}$)/, "+41");
 }
 
 /**
@@ -165,7 +162,7 @@ export function normalizeSwissNumber(number: string): string {
 export function isSwissMobile(number: string): boolean {
   const normalized = normalizeSwissNumber(number);
   // Swiss mobile prefixes: 075, 076, 077, 078, 079
-  return /^\+417[5-9]/.test(normalized);
+  return /^\+417[5-9]\d{7}$/.test(normalized);
 }
 
 /**
@@ -201,14 +198,14 @@ interface CampaignResult {
 
 /**
  * Run an outbound call campaign for a list of contacts.
- * Adds a delay between calls to avoid spam detection.
+ * Space calls to avoid overloading the provider.
  */
 export async function runCampaign(
   contacts: CampaignContact[],
   defaultGoal: string,
   delayMs = 5000
 ): Promise<CampaignResult> {
-  const campaignId = uuidv4();
+  const campaignId = randomUUID();
   const results: CampaignResult["results"] = [];
   let initiated = 0;
   let failed = 0;
@@ -225,11 +222,9 @@ export async function runCampaign(
       });
       results.push({ contact, callSid: result.callSid });
       initiated++;
-    } catch (err) {
-      const error = err instanceof Error ? err.message : "Unknown error";
-      results.push({ contact, error });
+    } catch {
+      results.push({ contact, error: "Call initiation failed" });
       failed++;
-      console.error(`[Telephony] Failed to call ${contact.phone}: ${error}`);
     }
 
     // Delay between calls
