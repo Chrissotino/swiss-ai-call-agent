@@ -1,7 +1,18 @@
+import "dotenv/config";
 import axios from "axios";
-import dotenv from "dotenv";
+import twilio from "twilio";
+import { trustedUrl } from "../telephony/origin.js";
+import { sanitizeSpeechText } from "./xml.js";
 
-dotenv.config();
+// An absolute deadline also covers a peer that keeps the socket open by trickling data.
+function audioRequestOptions(timeout = 10_000) {
+  return {
+    timeout,
+    signal: AbortSignal.timeout(timeout),
+    maxRedirects: 0,
+    maxContentLength: 10 * 1024 * 1024,
+  };
+}
 
 // ─────────────────────────────────────────────────────────────
 // Types
@@ -28,10 +39,10 @@ export interface TTSOptions {
 // ─────────────────────────────────────────────────────────────
 
 const ELEVENLABS_VOICE_MAP: Record<SupportedLanguage, string> = {
-  "de-CH": process.env.ELEVENLABS_VOICE_ID_DE ?? "21m00Tcm4TlvDq8ikWAM",
-  de: process.env.ELEVENLABS_VOICE_ID_DE ?? "21m00Tcm4TlvDq8ikWAM",
-  fr: process.env.ELEVENLABS_VOICE_ID_FR ?? "AZnzlk1XvdvUeBnXmlld",
-  it: process.env.ELEVENLABS_VOICE_ID_IT ?? "EXAVITQu4vr4xnSDxMaL",
+  "de-CH": process.env.ELEVENLABS_VOICE_ID_DE?.trim() || "21m00Tcm4TlvDq8ikWAM",
+  de: process.env.ELEVENLABS_VOICE_ID_DE?.trim() || "21m00Tcm4TlvDq8ikWAM",
+  fr: process.env.ELEVENLABS_VOICE_ID_FR?.trim() || "AZnzlk1XvdvUeBnXmlld",
+  it: process.env.ELEVENLABS_VOICE_ID_IT?.trim() || "EXAVITQu4vr4xnSDxMaL",
 };
 
 // ─────────────────────────────────────────────────────────────
@@ -47,7 +58,7 @@ export async function transcribeAudio(
   language?: SupportedLanguage
 ): Promise<TranscriptionResult> {
   const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
-  if (!OPENAI_API_KEY) {
+  if (!OPENAI_API_KEY?.trim()) {
     throw new Error("OPENAI_API_KEY is not set");
   }
 
@@ -66,12 +77,13 @@ export async function transcribeAudio(
     "https://api.openai.com/v1/audio/transcriptions",
     form,
     {
+      ...audioRequestOptions(25_000),
       headers: {
         Authorization: `Bearer ${OPENAI_API_KEY}`,
         ...form.getHeaders(),
       },
     }
-  );
+  ).catch(() => { throw new Error("Audio transcription failed"); });
 
   const durationMs = Date.now() - startTime;
 
@@ -84,16 +96,23 @@ export async function transcribeAudio(
 }
 
 /**
- * Transcribe audio from a public URL (e.g., Twilio RecordingUrl).
+ * Transcribe only from an explicitly trusted recording service.
  */
 export async function transcribeFromUrl(
   audioUrl: string,
   language?: SupportedLanguage
 ): Promise<TranscriptionResult> {
-  // Download the audio file first
-  const response = await axios.get(audioUrl, { responseType: "arraybuffer" });
-  const buffer = Buffer.from(response.data);
-  return transcribeAudio(buffer, language);
+  const url = trustedUrl(audioUrl, process.env.RECORDING_ORIGIN);
+  if (!process.env.OPENAI_API_KEY?.trim()) throw new Error("OPENAI_API_KEY is not set");
+  const response = await axios.get<Buffer>(url, {
+    ...audioRequestOptions(),
+    responseType: "arraybuffer",
+  }).catch(() => { throw new Error("Recording download failed"); });
+  const contentType = response.headers["content-type"];
+  if (typeof contentType !== "string" || !/^audio\//i.test(contentType)) {
+    throw new Error("Expected an audio recording");
+  }
+  return transcribeAudio(response.data, language);
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -109,11 +128,14 @@ export async function synthesizeSpeech(
   options: TTSOptions
 ): Promise<Buffer> {
   const ELEVENLABS_API_KEY = process.env.ELEVENLABS_API_KEY;
-  if (!ELEVENLABS_API_KEY) {
+  if (!ELEVENLABS_API_KEY?.trim()) {
     throw new Error("ELEVENLABS_API_KEY is not set");
   }
 
   const voiceId = options.voiceId ?? ELEVENLABS_VOICE_MAP[options.language];
+  if (typeof voiceId !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(voiceId)) {
+    throw new Error("Invalid voice ID");
+  }
 
   const response = await axios.post(
     `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`,
@@ -127,6 +149,7 @@ export async function synthesizeSpeech(
       },
     },
     {
+      ...audioRequestOptions(),
       headers: {
         "xi-api-key": ELEVENLABS_API_KEY,
         "Content-Type": "application/json",
@@ -134,29 +157,26 @@ export async function synthesizeSpeech(
       },
       responseType: "arraybuffer",
     }
-  );
+  ).catch(() => { throw new Error("Speech synthesis failed"); });
 
   return Buffer.from(response.data);
 }
 
 /**
- * Get a TwiML-compatible audio URL for the given text.
- * Uses ElevenLabs and returns base64-encoded audio for inline use,
- * or uploads to a CDN and returns the URL (TODO in production).
+ * Return a standalone TwiML Say element. Treat all content as plain text.
  */
 export async function textToTwimlSay(
   text: string,
   language: SupportedLanguage
 ): Promise<string> {
-  // For demo purposes, return the text with TwiML Say tag
-  // In production: synthesize with ElevenLabs and host the MP3 file
-  const langMap: Record<SupportedLanguage, string> = {
-    "de-CH": "de-CH",
+  const langMap = {
+    "de-CH": "de-DE",
     de: "de-DE",
     fr: "fr-FR",
     it: "it-IT",
-  };
-  return `<Say language="${langMap[language]}">${text}</Say>`;
+  } as const;
+  const response = new twilio.twiml.VoiceResponse();
+  return response.say({ language: langMap[language] }, sanitizeSpeechText(text)).say.toString();
 }
 
 // ─────────────────────────────────────────────────────────────

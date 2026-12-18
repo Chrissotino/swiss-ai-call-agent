@@ -1,7 +1,8 @@
+import "dotenv/config";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { makeDecision, shouldEscalate, CallContext } from "../decision-engine/engine.js";
+import { makeDecision, shouldEscalate, requiresReview, type CallContext } from "../decision-engine/engine.js";
 import { lookupCustomerInBexio } from "../integrations/bexio.js";
 import { lookupCustomerInMicrosoft } from "../integrations/microsoft.js";
 import { lookupCustomerInHubspot } from "../integrations/hubspot.js";
@@ -24,20 +25,21 @@ server.tool(
   "analyse_call",
   "Analyse an ongoing call and decide the next action",
   {
-    callId: z.string().describe("Unique call identifier"),
+    callId: z.string().trim().min(1).max(128).describe("Unique call identifier"),
     callType: z.enum(["inbound", "outbound"]).describe("Direction of the call"),
-    goal: z.string().describe("The objective of this call"),
-    customerName: z.string().optional().describe("Customer full name"),
-    customerCompany: z.string().optional().describe("Customer company name"),
+    goal: z.string().trim().min(1).max(512).describe("The objective of this call"),
+    customerName: z.string().trim().max(120).optional().describe("Customer full name"),
+    customerCompany: z.string().trim().max(120).optional().describe("Customer company name"),
     language: z.enum(["de", "de-CH", "fr", "it"]).default("de-CH"),
     transcript: z
       .array(
         z.object({
           role: z.enum(["agent", "customer"]),
-          text: z.string(),
+          text: z.string().trim().min(1).max(2000),
         })
       )
-      .describe("Conversation transcript so far"),
+      .max(64)
+      .describe("Up to 64 recent messages, oldest first"),
   },
   async ({ callId, callType, goal, customerName, customerCompany, language, transcript }) => {
     const context: CallContext = {
@@ -52,20 +54,19 @@ server.tool(
       transcript,
     };
 
+    const start = performance.now();
     const decision = await makeDecision(context);
-    const escalate = shouldEscalate(decision);
+    const decisionMs = Math.round(performance.now() - start);
 
     return {
       content: [
         {
           type: "text",
           text: JSON.stringify({
-            action: decision.action,
-            confidence: decision.confidence,
-            responseText: decision.responseText,
-            reasoning: decision.reasoning,
-            followUpTasks: decision.followUpTasks,
-            requiresHumanHandover: escalate,
+            ...decision,
+            decisionMs,
+            requiresHumanHandover: shouldEscalate(decision),
+            requiresSupervisorReview: requiresReview(decision),
           }),
         },
       ],
@@ -75,14 +76,14 @@ server.tool(
 
 // ─────────────────────────────────────────────────────────────
 // Tool: get_customer_info
-// Simulate a CRM lookup (replace with your real CRM adapter)
+// Read from the selected CRM when configured
 // ─────────────────────────────────────────────────────────────
 
 server.tool(
   "get_customer_info",
   "Look up customer data from the CRM by phone number or email",
   {
-    identifier: z.string().describe("Phone number (+41...) or email address"),
+    identifier: z.string().trim().min(1).max(254).describe("Phone number (+41...) or email address"),
     provider: z.enum(["bexio", "microsoft", "hubspot"]).default("bexio").describe("CRM provider"),
   },
   async ({ identifier, provider }) => {
@@ -116,10 +117,10 @@ server.tool(
   "create_ticket",
   "Create a support ticket based on the call outcome",
   {
-    callId: z.string(),
-    summary: z.string().describe("Short summary of the issue"),
+    callId: z.string().trim().min(1).max(128),
+    summary: z.string().trim().min(1).max(2000).describe("Short summary of the issue"),
     priority: z.enum(["low", "medium", "high"]).default("medium"),
-    assignTo: z.string().optional().describe("Team or agent to assign to"),
+    assignTo: z.string().max(120).optional().describe("Team or agent to assign to"),
   },
   async ({ callId, summary, priority, assignTo }) => {
     // TODO: Replace with real ticketing system (Jira, ServiceNow, etc.)
@@ -130,10 +131,9 @@ server.tool(
       priority,
       assignTo: assignTo ?? "first-level-support",
       createdAt: new Date().toISOString(),
-      status: "open",
+      simulated: true,
+      status: "draft",
     };
-
-    console.error(`[MCP] Ticket created: ${ticket.ticketId}`);
 
     return {
       content: [{ type: "text", text: JSON.stringify(ticket) }],
@@ -148,12 +148,12 @@ server.tool(
 
 server.tool(
   "schedule_callback",
-  "Schedule a callback for a customer",
+  "Preview a callback for a customer (simulation, no calendar write)",
   {
-    customerName: z.string(),
-    phoneNumber: z.string().describe("Swiss phone number (+41...)"),
-    preferredTime: z.string().describe("ISO datetime string for preferred callback time"),
-    notes: z.string().optional(),
+    customerName: z.string().trim().max(120),
+    phoneNumber: z.string().max(64).describe("Swiss phone number (+41...)"),
+    preferredTime: z.string().max(64).describe("ISO datetime string for preferred callback time"),
+    notes: z.string().max(2000).optional(),
   },
   async ({ customerName, phoneNumber, preferredTime, notes }) => {
     // TODO: Integrate with calendar (Google Calendar, Outlook via Graph API)
@@ -163,10 +163,9 @@ server.tool(
       phoneNumber,
       scheduledAt: preferredTime,
       notes: notes ?? "",
-      status: "scheduled",
+      simulated: true,
+      status: "draft",
     };
-
-    console.error(`[MCP] Callback scheduled: ${callback.id}`);
 
     return {
       content: [{ type: "text", text: JSON.stringify(callback) }],

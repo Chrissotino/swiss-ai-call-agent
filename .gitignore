@@ -33,9 +33,6 @@ Thumbs.db
 # Testing
 coverage/
 
-# Docker
-.dockerignore
-
 # Misc
 *.tmp
 *.bak

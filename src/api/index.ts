@@ -1,311 +1,186 @@
-import express, { Request, Response, NextFunction } from "express";
-import cors from "cors";
-import dotenv from "dotenv";
-import { v4 as uuidv4 } from "uuid";
-import { makeDecision, shouldEscalate, requiresReview, CallContext } from "../decision-engine/engine.js";
+import "dotenv/config";
+import { randomUUID, timingSafeEqual } from "node:crypto";
+import express, { type ErrorRequestHandler, type RequestHandler } from "express";
+import { z } from "zod";
+import { makeDecision } from "../decision-engine/engine.js";
+import { CallRegistry, type Decide, speechText, startSchema, utteranceSchema } from "./calls.js";
+import { verifyTwilio, voiceResponse } from "./twilio.js";
 
-dotenv.config();
-
-const app = express();
-const PORT = process.env.API_PORT ?? 3001;
-
-// ─────────────────────────────────────────────────────────────
-// Middleware
-// ─────────────────────────────────────────────────────────────
-
-app.use(cors());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
-
-// Request logging
-app.use((req: Request, _res: Response, next: NextFunction) => {
-  console.log(`[${new Date().toISOString()}] ${req.method} ${req.path}`);
-  next();
-});
-
-// ─────────────────────────────────────────────────────────────
-// In-memory call registry (replace with DB in production)
-// ─────────────────────────────────────────────────────────────
-
-interface CallRecord {
-  callId: string;
-  callType: "inbound" | "outbound";
-  status: "active" | "completed" | "escalated" | "failed";
-  goal: string;
-  customerName?: string;
-  customerPhone?: string;
-  language: "de" | "de-CH" | "fr" | "it";
-  transcript: { role: "agent" | "customer"; text: string; timestamp: string }[];
-  startedAt: string;
-  endedAt?: string;
-  lastDecision?: object;
+interface AppOptions {
+  apiToken?: string;
+  twilioAuthToken?: string;
+  baseUrl?: string;
+  decide?: Decide;
 }
 
-const activeCalls = new Map<string, CallRecord>();
-
-const getSingleParam = (value: string | string[] | undefined): string | null => {
-  if (typeof value === "string") {
-    return value;
-  }
-
-  if (Array.isArray(value) && value.length > 0) {
-    return value[0];
-  }
-
-  return null;
-};
-
-// ─────────────────────────────────────────────────────────────
-// Routes
-// ─────────────────────────────────────────────────────────────
-
-// Health check
-app.get("/health", (_req: Request, res: Response) => {
-  res.json({ status: "ok", service: "swiss-ai-call-agent-api", timestamp: new Date().toISOString() });
-});
-
-// ── Calls ────────────────────────────────────────────────────
-
-// Start a new outbound call session
-app.post("/calls/start", async (req: Request, res: Response) => {
-  try {
-    const { callType, goal, customerName, customerPhone, language } = req.body;
-
-    if (!goal) {
-      return res.status(400).json({ error: "goal is required" });
+function authenticate(token?: string): RequestHandler {
+  const expected = token && /^[!-~]{32,}$/.test(token) ? Buffer.from(token) : undefined;
+  return (req, res, next) => {
+    if (!expected) return res.status(503).json({ error: "API authentication not configured" });
+    const value = /^Bearer ([!-~]+)$/i.exec(req.get("authorization") ?? "")?.[1];
+    const supplied = Buffer.from(value ?? "");
+    if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) {
+      res.set("WWW-Authenticate", "Bearer");
+      return res.status(401).json({ error: "Unauthorized" });
     }
+    next();
+  };
+}
 
-    const callId = uuidv4();
-    const call: CallRecord = {
-      callId,
-      callType: callType ?? "outbound",
-      status: "active",
-      goal,
-      customerName,
-      customerPhone,
-      language: language ?? "de-CH",
-      transcript: [],
-      startedAt: new Date().toISOString(),
-    };
+const twilioCallId = /^CA[0-9a-f]{32}$/i;
+const inboundSchema = z.object({
+  CallSid: z.string().regex(twilioCallId),
+  From: z.string().max(64).optional(),
+});
+const greeting = "Guten Tag, hier ist der KI-Telefonassistent. Wie kann ich Ihnen helfen?";
+const unavailable = "Entschuldigung, ich kann Ihr Anliegen gerade nicht bearbeiten. Bitte versuchen Sie es später erneut.";
 
-    activeCalls.set(callId, call);
+export function createApp({
+  apiToken = process.env.API_TOKEN,
+  twilioAuthToken = process.env.TWILIO_AUTH_TOKEN,
+  baseUrl = process.env.API_BASE_URL,
+  decide = makeDecision,
+}: AppOptions = {}) {
+  const app = express();
+  const registry = new CallRegistry();
+  app.disable("x-powered-by");
+  app.disable("etag");
+  app.use((_req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    next();
+  });
 
-    console.log(`[API] Call started: ${callId}`);
+  app.get("/health", (_req, res) => {
+    res.json({ status: "ok", service: "swiss-ai-call-agent-api", timestamp: new Date().toISOString() });
+  });
+
+  // Mount auth before body parsing, including all nested /calls routes.
+  const calls = express.Router();
+  app.use("/calls", authenticate(apiToken), express.json({ limit: "16kb", inflate: false }), calls);
+
+  calls.post("/start", (req, res) => {
+    const input = startSchema.safeParse(req.body);
+    if (!input.success) return res.status(400).json({ error: "Invalid call details" });
+    const callId = randomUUID();
+    if (!registry.start(callId, input.data)) return res.status(503).json({ error: "Call capacity reached" });
     return res.status(201).json({ callId, status: "active" });
-  } catch (err) {
-    console.error("[API] Error starting call:", err);
-    return res.status(500).json({ error: "Internal server error" });
-  }
-});
+  });
 
-// Process a new utterance and get AI decision
-app.post("/calls/:callId/utterance", async (req: Request, res: Response) => {
-  try {
-    const callId = getSingleParam(req.params.callId);
-    const { role, text } = req.body;
+  calls.get("/", (_req, res) => {
+    const list = registry.list();
+    res.json({ calls: list, total: list.length });
+  });
 
-    if (!callId) {
-      return res.status(400).json({ error: "callId is required" });
+  calls.get("/:callId", (req, res) => {
+    const session = registry.get(req.params.callId);
+    if (!session) return res.status(404).json({ error: "Call not found" });
+    return res.json(session.details);
+  });
+
+  // Only signed Twilio requests may advance a live phone conversation.
+  calls.post(["/:callId/end", "/:callId/utterance"], (req, res, next) => {
+    if (twilioCallId.test(req.params.callId)) {
+      return res.status(403).json({ error: "Read-only telephony session" });
+    }
+    next();
+  });
+
+  calls.post("/:callId/end", (req, res) => {
+    const session = registry.get(req.params.callId);
+    if (!session) return res.status(404).json({ error: "Call not found" });
+    if (!session.available) return res.status(409).json({ error: "Call busy or ended" });
+    session.finish("completed");
+    const { callId, status, endedAt } = session.call;
+    return res.json({ callId, status, endedAt });
+  });
+
+  calls.post("/:callId/utterance", async (req, res, next) => {
+    const input = utteranceSchema.safeParse(req.body);
+    if (!input.success) return res.status(400).json({ error: "Invalid utterance" });
+    const session = registry.get(req.params.callId);
+    if (!session) return res.status(404).json({ error: "Call not found" });
+    if (!session.available) return res.status(409).json({ error: "Call busy or ended" });
+
+    if (input.data.role === "agent") {
+      session.recordAgent(input.data.text);
+      return res.json({ callId: session.call.callId, callStatus: session.call.status });
     }
 
-    if (!["agent", "customer"].includes(role) || typeof text !== "string" || text.trim().length === 0) {
-      return res.status(400).json({ error: "role must be 'agent' or 'customer' and text must be a non-empty string" });
+    try {
+      const result = await session.respond(input.data.text, decide);
+      res.set("Server-Timing", `decision;dur=${result.decisionMs}`);
+      return res.json(result);
+    } catch (error) {
+      next(error);
     }
+  });
 
-    const call = activeCalls.get(callId);
-    if (!call) {
-      return res.status(404).json({ error: "Call not found" });
-    }
+  const twilio = express.Router();
+  app.use("/webhooks/twilio",
+    express.urlencoded({ extended: false, inflate: false, limit: "32kb", parameterLimit: 128 }),
+    verifyTwilio({ authToken: twilioAuthToken, baseUrl }),
+    twilio,
+  );
 
-    // Add to transcript
-    call.transcript.push({ role, text, timestamp: new Date().toISOString() });
-
-    // Build context for decision engine
-    const context: CallContext = {
-      callId: call.callId,
-      callType: call.callType,
-      goal: call.goal,
-      customerData: {
-        name: call.customerName,
-        language: call.language,
-      },
-      transcript: call.transcript.map(({ role, text }) => ({ role, text })),
-    };
-
-    // Get AI decision
-    const decision = await makeDecision(context);
-    const escalate = shouldEscalate(decision);
-    const review = requiresReview(decision);
-
-    call.lastDecision = decision;
-
-    // Handle terminal actions
-    if (decision.action === "end_call" || escalate) {
-      call.status = escalate ? "escalated" : "completed";
-      call.endedAt = new Date().toISOString();
-    }
-
-    activeCalls.set(callId, call);
-
-    return res.json({
-      callId,
-      decision: {
-        action: decision.action,
-        confidence: decision.confidence,
-        responseText: decision.responseText,
-        reasoning: decision.reasoning,
-        followUpTasks: decision.followUpTasks,
-      },
-      requiresHumanHandover: escalate,
-      requiresSupervisorReview: review,
-      callStatus: call.status,
+  twilio.post("/inbound", (req, res) => {
+    const body = inboundSchema.safeParse(req.body);
+    if (!body.success) return res.sendStatus(400);
+    const { CallSid, From } = body.data;
+    res.type("text/xml");
+    if (!registry.get(CallSid)) registry.start(CallSid, {
+      callType: "inbound", goal: "Handle inbound customer inquiry", customerPhone: From, language: "de-CH",
     });
-  } catch (err) {
-    console.error("[API] Error processing utterance:", err);
-    return res.status(500).json({ error: "Internal server error" });
-  }
-});
+    const session = registry.get(CallSid);
+    // A retry may repeat the greeting, never disclose a later reply or its turn ID.
+    if (!session?.available || session.call.lastDecision) return res.send(voiceResponse(unavailable));
 
-// Get call details
-app.get("/calls/:callId", (req: Request, res: Response) => {
-  const callId = getSingleParam(req.params.callId);
-  if (!callId) {
-    return res.status(400).json({ error: "callId is required" });
-  }
-  const call = activeCalls.get(callId);
-  if (!call) {
-    return res.status(404).json({ error: "Call not found" });
-  }
-  return res.json(call);
-});
+    session.twilioTurn ??= randomUUID();
+    return res.send(voiceResponse(greeting, session.twilioTurn));
+  });
 
-// End a call
-app.post("/calls/:callId/end", (req: Request, res: Response) => {
-  const callId = getSingleParam(req.params.callId);
-  if (!callId) {
-    return res.status(400).json({ error: "callId is required" });
-  }
-  const call = activeCalls.get(callId);
-  if (!call) {
-    return res.status(404).json({ error: "Call not found" });
-  }
+  twilio.post("/speech", async (req, res) => {
+    const body = inboundSchema.safeParse(req.body);
+    res.type("text/xml");
+    if (!body.success) return res.send(voiceResponse(unavailable));
+    const session = registry.get(body.data.CallSid);
+    // The per-Gather identifier is part of the signed URL. Consume it before
+    // awaiting the model to prevent retries from submitting a turn twice.
+    if (!session?.available || !session.twilioTurn || session.twilioTurn !== req.query.turn) {
+      return res.send(voiceResponse(unavailable));
+    }
+    session.twilioTurn = undefined;
+    const speech = speechText.safeParse(req.body.SpeechResult);
+    if (!speech.success) {
+      session.finish("completed");
+      return res.send(voiceResponse("Entschuldigung, ich habe Sie nicht verstanden. Bitte rufen Sie erneut an."));
+    }
 
-  call.status = "completed";
-  call.endedAt = new Date().toISOString();
-  activeCalls.set(callId, call);
+    try {
+      const result = await session.respond(speech.data, decide);
+      res.set("Server-Timing", `decision;dur=${result.decisionMs}`);
+      if (result.callStatus === "active") session.twilioTurn = randomUUID();
+      return res.send(voiceResponse(result.decision.responseText, session.twilioTurn));
+    } catch {
+      session.finish("failed");
+      return res.send(voiceResponse(unavailable));
+    }
+  });
 
-  console.log(`[API] Call ended: ${callId}`);
-  return res.json({ callId, status: "completed", endedAt: call.endedAt });
-});
-
-// List all active calls (dashboard)
-app.get("/calls", (_req: Request, res: Response) => {
-  const calls = Array.from(activeCalls.values()).map(({ callId, callType, status, customerName, language, startedAt }) => ({
-    callId,
-    callType,
-    status,
-    customerName,
-    language,
-    startedAt,
-  }));
-  return res.json({ calls, total: calls.length });
-});
-
-// ── Twilio Webhook ────────────────────────────────────────────
-
-// Inbound call webhook from Twilio
-app.post("/webhooks/twilio/inbound", async (req: Request, res: Response) => {
-  const { CallSid, From, To } = req.body;
-
-  const callId = CallSid ?? uuidv4();
-  const call: CallRecord = {
-    callId,
-    callType: "inbound",
-    status: "active",
-    goal: "Handle inbound customer inquiry",
-    customerPhone: From,
-    language: "de-CH",
-    transcript: [],
-    startedAt: new Date().toISOString(),
+  // Neither body-parser diagnostics nor provider exceptions should echo
+  // request bodies, stack traces or credentials back to callers.
+  const safeError: ErrorRequestHandler = (error, _req, res, _next) => {
+    const status = [400, 413, 415].includes(error?.status) ? error.status : 500;
+    res.status(status).json({ error: status === 500 ? "Internal server error" : "Invalid request" });
   };
+  app.use(safeError);
+  return app;
+}
 
-  activeCalls.set(callId, call);
-  console.log(`[API] Inbound call from ${From} to ${To}, callId: ${callId}`);
-
-  // Return TwiML to answer the call
-  const twiml = `<?xml version="1.0" encoding="UTF-8"?>
-<Response>
-  <Say language="de-CH">Guten Tag, willkommen beim Swiss AI Call Agent. Wie kann ich Ihnen helfen?</Say>
-  <Gather input="speech" action="/webhooks/twilio/speech" speechTimeout="3" language="de-CH">
-  </Gather>
-</Response>`;
-
-  res.set("Content-Type", "text/xml");
-  return res.send(twiml);
-});
-
-// Process speech input from Twilio
-app.post("/webhooks/twilio/speech", async (req: Request, res: Response) => {
-  const CallSid = getSingleParam(req.body.CallSid);
-  const SpeechResult = getSingleParam(req.body.SpeechResult);
-  const call = CallSid ? activeCalls.get(CallSid) : undefined;
-
-  if (!call || !SpeechResult) {
-    const twiml = `<?xml version="1.0" encoding="UTF-8"?>
-<Response>
-  <Say language="de-CH">Entschuldigung, ich habe Sie nicht verstanden. Bitte rufen Sie uns erneut an.</Say>
-  <Hangup/>
-</Response>`;
-    res.set("Content-Type", "text/xml");
-    return res.send(twiml);
-  }
-
-  // Add customer utterance
-  call.transcript.push({ role: "customer", text: SpeechResult, timestamp: new Date().toISOString() });
-
-  // Get AI decision
-  const context: CallContext = {
-    callId: call.callId,
-    callType: "inbound",
-    goal: call.goal,
-    customerData: { language: call.language },
-    transcript: call.transcript.map(({ role, text }) => ({ role, text })),
-  };
-
-  const decision = await makeDecision(context);
-  const escalate = shouldEscalate(decision);
-
-  call.transcript.push({ role: "agent", text: decision.responseText, timestamp: new Date().toISOString() });
-
-  let twiml: string;
-  if (escalate || decision.action === "end_call") {
-    call.status = escalate ? "escalated" : "completed";
-    call.endedAt = new Date().toISOString();
-    twiml = `<?xml version="1.0" encoding="UTF-8"?>
-<Response>
-  <Say language="de-CH">${decision.responseText}</Say>
-  <Hangup/>
-</Response>`;
-  } else {
-    twiml = `<?xml version="1.0" encoding="UTF-8"?>
-<Response>
-  <Say language="de-CH">${decision.responseText}</Say>
-  <Gather input="speech" action="/webhooks/twilio/speech" speechTimeout="3" language="de-CH">
-  </Gather>
-</Response>`;
-  }
-
-  activeCalls.set(call.callId, call);
-  res.set("Content-Type", "text/xml");
-  return res.send(twiml);
-});
-
-// ─────────────────────────────────────────────────────────────
-// Start server
-// ─────────────────────────────────────────────────────────────
-
-app.listen(PORT, () => {
-  console.log(`[API] Swiss AI Call Agent API running on port ${PORT}`);
-});
+const app = createApp();
+if (require.main === module) {
+  const port = z.coerce.number().int().min(1).max(65535).parse(process.env.API_PORT ?? 3001);
+  const host = process.env.API_HOST || "127.0.0.1";
+  app.listen(port, host, () => console.log(`[API] Listening on ${host}:${port}`));
+}
 
 export default app;

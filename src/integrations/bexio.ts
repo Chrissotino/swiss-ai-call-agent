@@ -1,7 +1,4 @@
-import axios, { AxiosInstance } from "axios";
-import dotenv from "dotenv";
-
-dotenv.config();
+import { createCrmClient } from "./crm-client.js";
 
 // ─────────────────────────────────────────────────────────────
 // Bexio CRM Integration
@@ -40,25 +37,10 @@ export interface BexioCallLog {
 // ─────────────────────────────────────────────────────────────
 
 class BexioClient {
-  private http: AxiosInstance;
-
-  constructor() {
-    const apiKey = process.env.BEXIO_API_KEY;
-    const baseUrl = process.env.BEXIO_BASE_URL ?? "https://api.bexio.com/2.0";
-
-    if (!apiKey) {
-      console.warn("[Bexio] BEXIO_API_KEY not set — using mock mode");
-    }
-
-    this.http = axios.create({
-      baseURL: baseUrl,
-      headers: {
-        Authorization: `Bearer ${apiKey ?? "mock"}`,
-        Accept: "application/json",
-        "Content-Type": "application/json",
-      },
-    });
-  }
+  private readonly http = createCrmClient(
+    process.env.BEXIO_BASE_URL ?? "https://api.bexio.com/2.0",
+    process.env.BEXIO_API_KEY,
+  );
 
   // ── Contacts ──────────────────────────────────────────────
 
@@ -66,6 +48,7 @@ class BexioClient {
    * Search contacts by phone number or email.
    */
   async findContactByIdentifier(identifier: string): Promise<BexioContact | null> {
+    if (!this.http) return null;
     try {
       const isEmail = identifier.includes("@");
       const field = isEmail ? "email" : "phone_fixed";
@@ -88,8 +71,8 @@ class BexioClient {
       }
 
       return contacts[0];
-    } catch (err) {
-      console.error("[Bexio] Error searching contact:", err);
+    } catch {
+      console.error("[Bexio] Error searching contact");
       return null;
     }
   }
@@ -98,11 +81,12 @@ class BexioClient {
    * Get contact by ID.
    */
   async getContact(contactId: number): Promise<BexioContact | null> {
+    if (!this.http) return null;
     try {
       const response = await this.http.get(`/contact/${contactId}`);
       return response.data;
-    } catch (err) {
-      console.error(`[Bexio] Error fetching contact ${contactId}:`, err);
+    } catch {
+      console.error("[Bexio] Error fetching contact");
       return null;
     }
   }
@@ -111,16 +95,17 @@ class BexioClient {
    * Update contact notes after a call.
    */
   async updateContactNotes(contactId: number, note: string): Promise<void> {
+    if (!this.http) throw new Error("Bexio integration is disabled");
     try {
       const contact = await this.getContact(contactId);
-      const existingNotes = contact?.notes ?? "";
+      if (!contact) throw new Error("Contact unavailable");
+      const existingNotes = contact.notes ?? "";
       const timestamp = new Date().toISOString().split("T")[0];
       const updatedNotes = `${existingNotes}\n[${timestamp}] ${note}`.trim();
 
       await this.http.patch(`/contact/${contactId}`, { notes: updatedNotes });
-      console.log(`[Bexio] Updated notes for contact ${contactId}`);
-    } catch (err) {
-      console.error(`[Bexio] Error updating notes for contact ${contactId}:`, err);
+    } catch {
+      throw new Error("Bexio contact update failed");
     }
   }
 
@@ -130,6 +115,7 @@ class BexioClient {
    * Log a completed call in Bexio as a note/activity.
    */
   async logCall(callLog: BexioCallLog): Promise<void> {
+    if (!this.http) throw new Error("Bexio integration is disabled");
     try {
       const noteText = `📞 Call Log (${callLog.outcome})
 Subject: ${callLog.subject}
@@ -143,10 +129,8 @@ ${callLog.description}`;
         text: noteText,
         is_important: callLog.outcome === "escalated",
       });
-
-      console.log(`[Bexio] Call logged for contact ${callLog.contact_id}`);
-    } catch (err) {
-      console.error("[Bexio] Error logging call:", err);
+    } catch {
+      throw new Error("Bexio call log failed");
     }
   }
 
@@ -161,6 +145,7 @@ ${callLog.description}`;
     description: string,
     dueDate?: string
   ): Promise<void> {
+    if (!this.http) throw new Error("Bexio integration is disabled");
     try {
       // Bexio uses "todos" or project tasks
       await this.http.post("/todo", {
@@ -170,9 +155,8 @@ ${callLog.description}`;
         due_at: dueDate ?? new Date(Date.now() + 86400000).toISOString().split("T")[0], // +1 day
         finished: false,
       });
-      console.log(`[Bexio] Follow-up task created for contact ${contactId}`);
-    } catch (err) {
-      console.error("[Bexio] Error creating follow-up task:", err);
+    } catch {
+      throw new Error("Bexio task creation failed");
     }
   }
 }
