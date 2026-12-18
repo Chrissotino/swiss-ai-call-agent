@@ -6,20 +6,10 @@ export default defineConfig({
   server: {
     port: 3000,
     proxy: {
-      "/api": {
-        target: "http://localhost:3001",
-        changeOrigin: true,
+      "/api/": {
+        target: "http://127.0.0.1:3001",
         rewrite: (path) => path.replace(/^\/api/, ""),
       },
     },
-  },
-  build: {
-    outDir: "dist",
-    sourcemap: false,
-  },
-  define: {
-    "import.meta.env.VITE_API_URL": JSON.stringify(
-      process.env.REACT_APP_API_URL ?? "http://localhost:3001"
-    ),
   },
 });
