@@ -1,251 +1,112 @@
-# Swiss AI Call Agent (CH)
+![Swiss AI Call Agent – Telefonassistenz für die Schweiz](docs/header.svg)
 
-> Enterprise-grade AI Call Agent for the Swiss market — inbound & outbound calls, multilingual (DE/FR/IT), MCP architecture, Claude AI decision engine, real-time dashboard.
+<p align="center">
+  <a href="#schnellstart">Schnellstart</a> ·
+  <a href="#modelle">Modelle</a> ·
+  <a href="#latenz">Latenz</a> ·
+  <a href="#sicherheit">Sicherheit</a> ·
+  <a href="docs/betrieb.md">API, Twilio und MCP</a>
+</p>
 
-![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
-![Status](https://img.shields.io/badge/Status-In%20Development-blue)
-![MCP](https://img.shields.io/badge/Architecture-MCP-purple)
-![Claude AI](https://img.shields.io/badge/AI-Claude%20Anthropic-orange)
+**Swiss AI Call Agent** ist ein Prototyp für mehrsprachige Telefongespräche. Teste einen Dialog im Browser oder nimm über Twilio einen Anruf entgegen. Für jede Aussage siehst du die Antwort, die Entscheidungszeit und ob ein Mensch übernehmen sollte.
 
----
+> **Gleich ausprobieren**
+>
+> Die Offline-Demo braucht weder einen KI-Schlüssel noch eine Telefonnummer. Sie antwortet mit festen Texten. Eine Testsitzung im Dashboard wählt keine Nummer.
 
-## 📋 Project Overview
+## Schnellstart
 
-The **Swiss AI Call Agent** is an enterprise-grade autonomous calling system built specifically for the Swiss market. It handles both inbound and outbound calls using AI, supports Swiss German dialects as well as French and Italian, and is fully compliant with Swiss data protection regulations (DSG/nDSG).
-
-The system is powered by **MCP (Model Context Protocol)** as the orchestration layer and **Claude AI** as the intelligent decision engine — enabling real-time context-aware conversations, CRM lookups, escalation decisions, and automated follow-ups — all controllable via a modern web dashboard.
-
----
-
-## ⚡ Key Capabilities
-
-### Outbound Calls
-- Appointment scheduling and reminders
-- Customer follow-up campaigns
-- Sales outreach with personalized scripts
-- Payment reminders and dunning
-- Survey and feedback collection
-
-### Inbound Calls
-- Intelligent customer support handling
-- FAQ resolution without human intervention
-- Automatic ticket creation in connected systems
-- Smart escalation to human agents with full context handover
-- IVR replacement with natural language understanding
-
-### Core Intelligence
-- Real-time decision making based on full conversation context
-- CRM data lookup during active calls via MCP tools
-- Automatic call summarization and task creation post-call
-- Sentiment analysis and conversation scoring
-- Confidence-based escalation thresholds
-
----
-
-## 🇨🇭 Swiss Market Features
-
-| Feature | Details |
-|---|---|
-| Languages | Swiss German (ZH/BE/BS dialects), Standard German, French, Italian, Romansh |
-| Data Protection | Fully compliant with Swiss DSG/nDSG and GDPR-aligned |
-| Local Integrations | Abacus, Bexio, Swiss telecom APIs (Swisscom, Sunrise, Salt) |
-| Phone Formatting | Swiss number formats (+41), SIP routing support |
-| Data Residency | Deployable on Swiss Azure regions or on-premise |
-
----
-
-## 🏗️ System Architecture
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    WEB DASHBOARD                            │
-│         (React + TypeScript - Control Panel)                │
-└──────────────────────┬──────────────────────────────────────┘
-                       │
-                       ▼
-┌─────────────────────────────────────────────────────────────┐
-│                  COMMAND LAYER (API)                        │
-│            Node.js + Express REST API                       │
-└──────────────────────┬──────────────────────────────────────┘
-                       │
-                       ▼
-┌─────────────────────────────────────────────────────────────┐
-│             MCP ORCHESTRATION LAYER                         │
-│   ┌──────────────┐  ┌─────────────┐  ┌──────────────────┐   │
-│   │  Call Tools  │  │  CRM Tools  │  │  Calendar Tools  │   │
-│   └──────────────┘  └─────────────┘  └──────────────────┘   │
-└──────────────────────┬──────────────────────────────────────┘
-                       │
-                       ▼
-┌─────────────────────────────────────────────────────────────┐
-│           DECISION ENGINE (Claude AI)                       │
-│    Context Analysis → Decision → Action → Response          │
-└──────────┬───────────────────────────────────┬──────────────┘
-           │                                   │
-           ▼                                   ▼
-┌──────────────────┐                 ┌─────────────────────┐
-│   VOICE LAYER    │                 │   BACKEND SYSTEMS   │
-│  STT: Whisper /  │                 │  CRM, ERP, Calendar │
-│  Azure Speech    │                 │  Abacus, Bexio, M365│
-│  TTS: ElevenLabs │                 └─────────────────────┘
-│  / Azure Neural  │
-└────────┬─────────┘
-         │
-         ▼
-┌──────────────────┐
-│  TELEPHONY API   │
-│  Twilio / SIP    │
-│  Swisscom / Salt │
-└──────────────────┘
-```
-
----
-
-## 🎛️ Dashboard Features
-
-- **Live Call Monitor** — real-time transcription and call status
-- **Campaign Manager** — create and manage outbound call lists with scheduling
-- **Decision Tree Editor** — no-code editor for defining call flows and logic
-- **Analytics & Reporting** — call success rates, sentiment scores, conversion tracking
-- **Alert System** — instant notifications for escalations, failures, and anomalies
-- **Agent Configuration** — manage personas, languages, scripts, and fallback behaviors
-- **Integration Hub** — connect CRM, ERP, calendar, and ticketing systems
-
----
-
-## 🧠 Decision Engine
-
-Claude AI acts as the central brain of the system:
-
-```
-Conversation Input
-       │
-       ▼
-┌─────────────────────────┐
-│   Context Assembly      │  ← CRM data, history, call goal
-└────────────┬────────────┘
-             │
-             ▼
-┌─────────────────────────┐
-│   Claude AI Analysis    │  ← Intent detection, sentiment
-└────────────┬────────────┘
-             │
-             ▼
-┌─────────────────────────┐
-│   Decision Making       │  ← Continue / Escalate / End / Task
-└────────────┬────────────┘
-             │
-             ▼
-┌─────────────────────────┐
-│   Action Execution      │  ← MCP tool calls, CRM update, follow-up
-└─────────────────────────┘
-```
-
-**Confidence Thresholds:**
-- `>90%` → Fully autonomous action
-- `70-90%` → Action with logging for review
-- `<70%` → Escalate to human agent
-
----
-
-## 🛠️ Tech Stack
-
-| Layer | Technology |
-|---|---|
-| Orchestration | MCP (Model Context Protocol) |
-| AI / LLM | Claude AI by Anthropic |
-| Speech-to-Text | OpenAI Whisper / Azure Speech Services |
-| Text-to-Speech | ElevenLabs / Azure Neural Voice |
-| Telephony | Twilio / SIP / Plivo |
-| Dashboard Frontend | React 18 + TypeScript + TailwindCSS |
-| Backend API | Node.js + Express |
-| Database | PostgreSQL + Redis |
-| Infrastructure | Docker + Azure (Swiss region) |
-
----
-
-## 👤 Human-in-the-Loop
-
-- Human agents can take over any call at any moment with one click
-- All AI decisions below confidence threshold are flagged for review
-- Full audit log of every AI decision
-- Shadow mode: AI listens and suggests, human executes
-
----
-
-## 🔒 Compliance & Privacy
-
-- Swiss DSG / nDSG compliant
-- GDPR-aligned data handling
-- Automatic call recording consent prompt
-- Data residency in Switzerland (Azure Switzerland North)
-- No data used for model training by default
-
----
-
-## 🗺️ Roadmap
-
-### Phase 1 — Inbound Foundation
-- [ ] Basic inbound call handling with Claude AI
-- [ ] Swiss German STT integration
-- [ ] MCP server setup with CRM tools
-- [ ] Simple dashboard with call logs
-
-### Phase 2 — Outbound + Dashboard
-- [ ] Outbound campaign manager
-- [ ] Full dashboard with analytics
-- [ ] Decision tree editor (no-code)
-- [ ] Bexio / Abacus integration
-
-### Phase 3 — Full Autonomy + Dialect Optimization
-- [ ] Swiss dialect fine-tuning (Zürich, Bern, Basel)
-- [ ] Multi-language per-call switching
-- [ ] Advanced sentiment analysis
-- [ ] On-premise deployment option
-
----
-
-## 🚀 Getting Started
+Du brauchst [Node.js](https://nodejs.org/) mit npm. Getestet mit Node.js 24.
 
 ```bash
 git clone https://github.com/Chrissotino/swiss-ai-call-agent.git
 cd swiss-ai-call-agent
-npm install
-cp .env.example .env
-npm run mcp:start
+npm ci
+npm --prefix dashboard ci
+npm run setup
+npm run build
 npm run api:start
+```
+
+Starte in einem zweiten Terminal im Projektverzeichnis das Dashboard.
+
+```bash
 npm run dashboard:start
 ```
 
----
+1. Öffne [localhost:3000](http://localhost:3000) und melde dich mit dem Wert von `API_TOKEN` aus der lokalen Datei `.env` an.
+2. Erstelle eine Sitzung mit dem Ziel **Liefertermin ändern** und sende „Grüezi, ich habe eine Frage.“
+3. Sende „Ich möchte mit einem Menschen sprechen.“ Der Status wechselt auf **Übergabe nötig**. Diese Regel funktioniert lokal ohne Modellaufruf.
 
-## 📁 Project Structure
+`npm run setup` erzeugt ein zufälliges Token und belässt vorhandene Dateien unverändert. Bei einem Upgrade übernimm die neuen Einstellungen aus [`.env.example`](.env.example). Für Docker gibt es eine [separate Startanleitung](docs/betrieb.md#docker).
 
+![Dashboard mit simulierten Sitzungen, Antwortquelle und Entscheidungszeit](docs/dashboard.png)
+
+*Die Zeiten im Screenshot stammen aus der Offline-Demo.*
+
+## Modelle
+
+Wähle in `.env` genau einen Anbieter und starte die API danach neu. Für eigene Modellnamen setzt du `AI_MODEL`. Beim Wechsel des Anbieters lösche einen alten Modellnamen oder passe ihn an.
+
+| `AI_PROVIDER` | Standard oder Beispiel | Was du benötigst |
+| --- | --- | --- |
+| `demo` | Feste Antworten auf Deutsch, Französisch und Italienisch | Keine Zugangsdaten |
+| `anthropic` | [Claude Haiku 4.5](https://platform.claude.com/docs/en/models/overview) · `claude-haiku-4-5` | `ANTHROPIC_API_KEY` |
+| `openai` | [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) · `gpt-6-luna` | `OPENAI_API_KEY` |
+| `compatible` | [Ollama](https://docs.ollama.com/api/openai-compatibility) oder [llama.cpp](https://github.com/ggml-org/llama.cpp/tree/master/tools/server) | `AI_BASE_URL`, `AI_MODEL`, optional `AI_API_KEY` |
+
+### Ein lokales Modell anschliessen
+
+Wenn Ollama auf demselben Rechner wie die Node-API läuft, lade zum Beispiel mit `ollama pull qwen2.5:3b` ein Modell. Passe die vorhandenen Zeilen in `.env` an.
+
+```dotenv
+AI_PROVIDER=compatible
+AI_BASE_URL=http://127.0.0.1:11434/v1
+AI_MODEL=qwen2.5:3b
+AI_TIMEOUT_MS=6000
+AI_RESPONSE_FORMAT=json_schema
 ```
-swiss-ai-call-agent/
-├── mcp-server/           # MCP orchestration server
-│   ├── tools/            # Call, CRM, Calendar MCP tools
-│   └── index.ts
-├── decision-engine/      # Claude AI integration
-│   ├── prompts/          # System prompts per use case
-│   └── engine.ts
-├── voice-layer/          # STT/TTS integration
-├── telephony/            # Twilio / SIP adapter
-├── api/                  # Express REST API
-├── dashboard/            # React frontend
-├── integrations/         # Bexio, Abacus, M365 connectors
-├── .env.example
-└── docker-compose.yml
+
+Die API ergänzt `/chat/completions`. Der Server muss strukturierte Ausgaben unterstützen. Wenn er nur den einfachen JSON-Modus beherrscht, setze `AI_RESPONSE_FORMAT=json_object`. Die Anwendung validiert jede Antwort selbst. Bei einem Fehler geht der Gesprächsinhalt an keinen weiteren Anbieter.
+
+## Latenz
+
+- Twilio erkennt das Ende der Aussage mit [`speechTimeout="auto"`](https://www.twilio.com/docs/voice/twiml/gather#speechtimeout). Bei längeren Sprechpausen kann das zu früh sein.
+- Ein Modellaufruf enthält höchstens zwölf aktuelle Nachrichten mit zusammen 6’000 Zeichen Eingabetext. Die Antwort hat ein Budget von 384 Tokens.
+- Nach standardmässig 3’500 ms bricht die API den Modellaufruf ab. Sie wiederholt ihn während des Gesprächs nicht. Das Dashboard zeigt die Dauer und die Quelle der Antwort an.
+
+```bash
+npm run benchmark -- 10
 ```
 
----
+Der Benchmark sendet dieselbe synthetische Anfrage zehnmal nacheinander an den konfigurierten Anbieter. Bei Cloud-Modellen können Kosten entstehen. Er misst die Zeit bis zur geprüften Entscheidung. Telefonnetz, Spracherkennung und Sprachausgabe sind in dieser Messung nicht enthalten.
 
-## 👤 Author
+**Beispiel aus einem lokalen Test** mit [Qwen 2.5 0.5B Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF), Q4_K_M, llama.cpp, vier CPU-Kernen und bereits geladenem Modell.
 
-**Chris**  AI Architect
-- LinkedIn: [linkedin.com/in/Chrissotino](https://linkedin.com/in/Chrissotino)
-- GitHub: [@Chrissotino](https://github.com/Chrissotino)
+| Antworten im erwarteten Format | Median | 95. Perzentil | Zeitlimit |
+| ---: | ---: | ---: | ---: |
+| 10 von 10 | 2,16 s | 4,15 s | 10 s |
 
----
+Der Test prüft das Antwortformat. In freien Dialogen gab dieses kleine Modell auch unpassende Antworten. Prüfe die Qualität mit typischen Anrufen und Dialekten, bevor du ein Modell auswählst. [Messaufbau und Grenzen](docs/betrieb.md#messung)
 
-*Built with ❤️ for the Swiss market — because AI should speak your language.*
+## Sicherheit
+
+| Schutz | Verhalten |
+| --- | --- |
+| Zugriff | Alle `/calls`-Routen verlangen ein Bearer-Token. Das Dashboard behält es nur im Arbeitsspeicher. |
+| Telefonie | Signaturprüfung anhand der festgelegten HTTPS-Adresse, einmalige Kennung pro Gesprächsschritt und XML-Escaping für gesprochene Texte. |
+| Daten | Die Modellanfrage lässt Stammdaten und Gesprächs-ID weg. Ein Filter maskiert gängige E-Mail-Adressen und Schweizer Telefonnummern im Freitext. Andere persönliche Angaben können enthalten bleiben. |
+| Entscheidungen | Ungültige Antworten, Zeitüberschreitungen und Konfidenz unter 70 führen zur Eskalation. Änderungen an CRM, Tickets oder Terminen bleiben prüfpflichtige Vorschläge. |
+
+**Grenzen des Prototyps** · Die Sitzungen liegen im Arbeitsspeicher einer Instanz. Eine Eskalation markiert den Fall und beendet den Twilio-Anruf nach einem Hinweis. Eine Telefonweiterleitung, eine dauerhafte Warteschlange und automatische Buchungen fehlen. Die Wahl eines lokalen Modells allein garantiert weder Schweizer Datenhaltung noch DSG-Konformität.
+
+## Weiterentwickeln
+
+```bash
+npm test
+npm --prefix dashboard run build
+```
+
+Die Tests verwenden Testdaten, lokale Server und simulierte Anbieter. Sie lösen keine Anrufe aus. Die [Betriebsanleitung](docs/betrieb.md) beschreibt HTTP-Routen, Twilio-Webhooks, MCP-Werkzeuge und den Umgang mit Zugangsdaten.
+
+[Chris](https://github.com/Chrissotino) · [LinkedIn](https://linkedin.com/in/Chrissotino) · [MIT-Lizenz](LICENSE)

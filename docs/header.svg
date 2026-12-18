@@ -1,0 +1,33 @@
+<svg viewBox="0 0 1200 254" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+  <title id="title">Swiss AI Call Agent</title>
+  <desc id="desc">Weisses Kreuz auf rotem Grund und eine Schallwelle vor dem Bergpanorama.</desc>
+  <defs>
+    <linearGradient id="sky" x2="1" y2=".5">
+      <stop stop-color="#070e1f"/><stop offset="1" stop-color="#1a2b44"/>
+    </linearGradient>
+    <linearGradient id="wave">
+      <stop stop-color="#fb7185"/><stop offset=".5" stop-color="#fff"/><stop offset="1" stop-color="#7dd3fc"/>
+    </linearGradient>
+    <clipPath id="edge"><rect width="1200" height="254" rx="22"/></clipPath>
+    <pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#fff" opacity=".15"/>
+    </pattern>
+  </defs>
+  <g clip-path="url(#edge)">
+    <rect width="1200" height="254" fill="url(#sky)"/>
+    <rect x="640" width="560" height="254" fill="url(#grid)"/>
+    <path fill="#293e59" d="m604 254 129-93 54 21 87-75 48 24 89-95 49 65 24 14 31 41 63-47 22 10v135"/>
+    <path fill="#56718e" d="m922 131 89-95-17 59-22-6-5 21-8-5zM815 158l59-51-21 40-5-8z"/>
+    <path fill="#12233b" d="m652 254 94-62 49 21 108-67 54 50 62-48 42 25 45-10 94-48v139"/>
+    <path fill="#09152b" d="m562 254 89-30 68 9 106-27 33 13 48-20 110 25 184-58v88"/>
+    <path d="M676 127h500" stroke="#94a3b8" opacity=".4" stroke-dasharray="2 6"/>
+    <path d="M697 124v6 m14-10v14 m14-22v30 m14-42v54 m14-65v76 m14-56v36 m14-27v18 m14-33v48 m14-60v72 m14-91v110 m14-134v158 m14-134v110 m14-84v58 m14-43v28 m14-39v50 m14-65v80 m14-67v54 m14-44v34 m14-25v16 m14-24v32 m14-47v62 m14-78v94 m14-112v130 m14-115v100 m14-83v66 m14-53v40 m14-29v18 m14-23v28 m14-39v50 m14-42v34 m14-25v16 m14-12v8" fill="none" stroke="url(#wave)" stroke-linecap="round" stroke-width="6"/>
+    <rect x="54" y="59" width="53" height="53" rx="13" fill="#ef292f"/>
+    <path fill="white" d="M75 69h11v11h11v11H86v11H75V91H64V80h11z"/>
+    <g font-family="Arial, Helvetica, sans-serif">
+      <text x="126" y="103" font-size="51" font-weight="700" letter-spacing="-1.7" fill="#fafcff">Swiss AI Call Agent</text>
+      <text x="54" y="157" font-size="27" fill="#d4deeb">Telefonassistenz für die Schweiz</text>
+      <text x="55" y="202" font-weight="700" font-size="16" fill="#98b4ce" letter-spacing="3">DE-CH  ·  DE  ·  FR  ·  IT</text>
+    </g>
+  </g>
+</svg>
